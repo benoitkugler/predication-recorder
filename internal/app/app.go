@@ -30,12 +30,16 @@ type PostProcessor interface {
 	Close() error
 }
 
+type eventDecoder interface {
+	Push(data []byte) []midi.Event
+}
+
 // App coordinates MIDI events, arecord, and post-processing.
 type App struct {
 	cfg       Config
 	factory   pipeline.ProcessFactory
 	processor PostProcessor
-	matcher   *midi.Matcher
+	decoder   eventDecoder
 	logger    *log.Logger
 
 	mu         sync.Mutex
@@ -63,7 +67,7 @@ func New(cfg Config, factory pipeline.ProcessFactory, processor PostProcessor) (
 	if processor == nil {
 		return nil, fmt.Errorf("post-processor is required")
 	}
-	matcher, err := midi.NewMatcher(cfg.MIDI.Unmute, cfg.MIDI.Mute)
+	decoder, err := midi.NewNoteDecoder(cfg.MIDI.Channel, cfg.MIDI.CH)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +81,7 @@ func New(cfg Config, factory pipeline.ProcessFactory, processor PostProcessor) (
 		cfg:       cfg,
 		factory:   factory,
 		processor: processor,
-		matcher:   matcher,
+		decoder:   decoder,
 		logger:    log.Default(),
 		closeDone: make(chan struct{}),
 	}, nil
@@ -93,7 +97,7 @@ func (a *App) State() State {
 // HandleEvent applies one recognized MIDI event. It never waits for arecord or
 // post-processing, so the MIDI reader can continue receiving events.
 func (a *App) HandleEvent(event midi.Event) error {
-	if a.cfg.MIDI.Channel != 0 && event.Channel != 0 && event.Channel != a.cfg.MIDI.Channel {
+	if event.Channel != 0 && event.Channel != a.cfg.MIDI.Channel {
 		return nil
 	}
 	switch event.Type {
@@ -244,7 +248,7 @@ func (a *App) Run(ctx context.Context) error {
 		if len(data) == 0 {
 			continue
 		}
-		for _, event := range a.matcher.Push(data) {
+		for _, event := range a.decoder.Push(data) {
 			if err := a.HandleEvent(event); err != nil {
 				a.logger.Printf("Erreur de traitement de l'événement MIDI : %v", err)
 			}

@@ -3,18 +3,12 @@ package app
 import (
 	"fmt"
 	"strings"
-
-	"predication-recorder/internal/midi"
 )
 
 const (
-	// DefaultUnmute is copied from unmuteHex in the draft Go code supplied with
-	// the product description. The draft labels it as an example for Input 1 (00)
-	// on MIDI channel 1 (B0). It has not been validated against a physical Qu-16.
-	DefaultUnmute = "B0 63 00 B0 62 00 B0 06 00"
-	// DefaultMute is copied from muteHex in the same draft, with the same Input 1
-	// and MIDI channel 1 example label and the same hardware-validation caveat.
-	DefaultMute = "B0 63 00 B0 62 00 B0 06 01"
+	// DefaultCH is Input 1 (CH=20) from Qu MIDI Protocol V1.9, section
+	// "Mute control". Source: https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf
+	DefaultCH = 0x20
 )
 
 // Config is the recorder configuration.
@@ -26,13 +20,13 @@ type Config struct {
 	Processing ProcessingConfig
 }
 
-// MIDIConfig identifies the amidi port and exact Unmute/Mute byte sequences.
+// MIDIConfig identifies the amidi port and the mixer target to listen to.
 type MIDIConfig struct {
 	Device string
-	// Channel is one-based. Zero disables channel filtering.
+	// Channel is the one-based Qu MIDI channel, from 1 to 16.
 	Channel int
-	Unmute  string
-	Mute    string
+	// CH is the mixer channel/input byte, from 0 to 127.
+	CH int
 }
 
 // AudioConfig configures the ALSA arecord capture.
@@ -66,19 +60,11 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.MIDI.Device) == "" {
 		return fmt.Errorf("midi.device is required")
 	}
-	if c.MIDI.Channel < 0 || c.MIDI.Channel > 16 {
-		return fmt.Errorf("midi.channel must be between 0 and 16")
+	if c.MIDI.Channel < 1 || c.MIDI.Channel > 16 {
+		return fmt.Errorf("midi.channel must be between 1 and 16")
 	}
-	unmute, err := midi.ParseHex(c.MIDI.Unmute)
-	if err != nil || len(unmute) == 0 {
-		return fmt.Errorf("midi.unmute is invalid: %v", err)
-	}
-	mute, err := midi.ParseHex(c.MIDI.Mute)
-	if err != nil || len(mute) == 0 {
-		return fmt.Errorf("midi.mute is invalid: %v", err)
-	}
-	if string(unmute) == string(mute) {
-		return fmt.Errorf("midi.unmute and midi.mute must differ")
+	if c.MIDI.CH < 0 || c.MIDI.CH > 0x7f {
+		return fmt.Errorf("midi.CH must be between 0 and 127")
 	}
 	if strings.TrimSpace(c.Audio.Device) == "" {
 		return fmt.Errorf("audio.device is required")

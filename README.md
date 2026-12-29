@@ -71,8 +71,9 @@ struct puis recompiler le programme.
 Champs principaux :
 
 - `MIDI.Device` : port ALSA MIDI, par exemple `hw:CARD=Qu16,DEV=0` ;
-- `MIDI.Channel` : canal MIDI sur une base de 1 à 16 ; `0` désactive le filtrage ;
-- `MIDI.Unmute` et `MIDI.Mute` : séquences hexadécimales complètes ;
+- `MIDI.Channel` : canal MIDI Qu sur une base de 1 à 16 ;
+- `MIDI.CH` : channel/input mixer de 0 à 127 (`0x20` = Input 1, `0x21` = Input 2,
+  `0x60` = Mix 1) ;
 - `Audio.Device`, `Audio.Channels`, `Audio.SampleRate`, `Audio.SampleFormat` :
   format de capture ;
 - `Storage.WorkDir` : WAV temporaires ;
@@ -80,20 +81,33 @@ Champs principaux :
 - `Upload.Backend` : `noop` pour le fonctionnement actuel ;
 - `Processing` : workers, taille de file et délai d'arrêt d'`arecord` en secondes.
 
-Les séquences de la configuration reprennent le brouillon pour Input 1 / canal MIDI 1 :
+Les séquences canoniques sont calculées à partir de `MIDI.Channel` et `MIDI.CH`
+selon la section « Mute control » du document
+[Qu MIDI Protocol V1.9](https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf) :
 
-```text
-Unmute : B0 63 00 B0 62 00 B0 06 00
-Mute   : B0 63 00 B0 62 00 B0 06 01
-```
+- `N = MIDI.Channel - 1` et status NOTE ON = `0x90 | N` ;
+- pour les inputs, `CH = 0x20 + (input - 1)` ;
+- Unmute / Mute off utilise la vélocité `0x3F`, Mute / Mute on utilise `0x7F` ;
+- chaque séquence canonique est suivie d'un NOTE OFF avec vélocité `0x00`.
 
-Elles sont copiées littéralement des variables `unmuteHex` et `muteHex` du brouillon
-Go fourni avec la description produit. Le commentaire de ce brouillon les présente
-comme un exemple pour `Input 1 (00)` sur le canal MIDI 1 (`B0`). Il s'agit donc d'une
-valeur de départ, et non d'une validation matérielle de la Qu-16. Vérifier les messages
-réellement envoyés avec `amidi -d` avant le déploiement.
-Le parseur accepte les messages fractionnés ou regroupés et ne dépend pas des sauts
-de ligne de `amidi`.
+Exemples générés :
+
+| Cible | Channel | CH | Unmute | Mute |
+|---|---:|---:|---|---|
+| Input 1 | 1 | `0x20` | `90 20 3F 90 20 00` | `90 20 7F 90 20 00` |
+| Input 2 | 1 | `0x21` | `90 21 3F 90 21 00` | `90 21 7F 90 21 00` |
+| Mix 1 | 1 | `0x60` | `90 60 3F 90 60 00` | `90 60 7F 90 60 00` |
+
+L'application utilise un décodeur Note On qui ignore NOTE OFF et la vélocité `00`,
+puis classe les vélocités `01–3F` comme Unmute et `40–7F` comme Mute. Il filtre aussi
+sur le canal MIDI et le `CH` configurés, et accepte les messages fractionnés,
+coalescés ou avec running status. Les fonctions `midi.muteSequences` et
+`midi.noteOnOffSequence` fournissent les séquences canoniques sous forme de `[6]byte`
+pour la documentation et les tests.
+
+Les fonctions Qu utilisent le canal `N` ; les strips DAW utilisent `N+1`. Ne pas
+confondre ces deux espaces de messages. Vérifier les messages réellement envoyés avec
+`amidi -d` avant le déploiement.
 
 Une unité systemd pourra fournir des surcharges de configuration plus tard. L'interface
 de ces surcharges sera définie avec le déploiement, sans réintroduire de fichier JSON.
@@ -130,7 +144,7 @@ Setup > I/O Patch > USB Audio
 Sur Linux, avant le premier enregistrement :
 
 1. vérifier `arecord -l` et `amidi -l` ;
-2. adapter `CARD=Qu16`, le port MIDI et les séquences NRPN ;
+2. adapter `CARD=Qu16`, le port MIDI, `MIDI.Channel` et `MIDI.CH` ;
 3. lancer le programme compilé avec `./qu16-recorder` ;
 4. ouvrir puis fermer le Mute de la tranche cible ;
 5. vérifier le WAV finalisé, le MP3 produit et sa conservation avec `noop`.

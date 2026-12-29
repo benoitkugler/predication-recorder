@@ -14,7 +14,7 @@ critiques ont été corrigés dans cette base.
 ### Périmètre fonctionnel
 
 - Écouter en continu les messages MIDI USB de la Qu-16 avec `amidi`.
-- Reconnaître les séquences NRPN configurées pour Unmute et Mute d'une tranche
+- Reconnaître les messages MIDI configurés pour Unmute et Mute d'une tranche
   ou d'un mix prédéfini.
 - Démarrer `arecord` à Unmute et finaliser le WAV avec `SIGINT` à Mute.
 - Capturer en stéréo, 48 kHz, 24 bits, sur les canaux USB 1 et 2 de la console.
@@ -52,8 +52,8 @@ transfert), mais les points suivants doivent être traités :
 6. **Erreurs et arrêt du programme.** Il faut vérifier `scanner.Err()`, attendre et
    contrôler `amidi`, gérer les erreurs FFmpeg et `os.Remove`, et arrêter proprement
    les sous-processus sur SIGTERM/SIGINT.
-7. **Configuration matériel.** Le périphérique ALSA, le canal MIDI, les séquences
-   NRPN, les canaux USB et la destination de transfert ne doivent pas être codés en
+7. **Configuration matériel.** Le périphérique ALSA, le canal MIDI, `CH`, les
+   canaux USB et la destination de transfert ne doivent pas être codés en
    dur sans possibilité de configuration.
 8. **Tests absents.** Le parseur, la machine à états et le traitement des fichiers
    doivent être couverts par des tests unitaires et par une simulation de bout en
@@ -81,7 +81,7 @@ transfert), mais les points suivants doivent être traités :
 cmd/qu16-recorder/main.go          Point d'entrée et cycle de vie du service
 internal/app/                     Configuration, orchestration, machine à états,
                                    gestion des processus et des signaux
-internal/midi/                    Parseur du flux MIDI et reconnaissance NRPN
+internal/midi/                    Parseur du flux MIDI et reconnaissance MIDI
 internal/pipeline/                Capture arecord, conversion FFmpeg, nettoyage,
                                    file bornée et transfert des fichiers
 deploy/qu16-recorder.service      Unité systemd
@@ -118,8 +118,8 @@ La configuration initiale est un struct `app.Config` dans
 fichier JSON. Les champs sont :
 
 - `MIDI.Device` : par exemple `hw:CARD=Qu16,DEV=0` ;
-- `MIDI.Channel` : canal MIDI de la tranche ;
-- `MIDI.Unmute` et `MIDI.Mute` : séquences NRPN complètes ;
+- `MIDI.Channel` : canal MIDI Qu de 1 à 16 ;
+- `MIDI.CH` : channel/input mixer de 0 à 127 ;
 - `Audio.Device` et `Audio.Channels` : périphérique ALSA et canaux USB 1/2 ;
 - `Audio.SampleRate` : `48000` ;
 - `Audio.SampleFormat` : `S24_3LE` ;
@@ -127,6 +127,15 @@ fichier JSON. Les champs sont :
 - `Storage.WorkDir` : répertoire des fichiers en cours de traitement ;
 - `Upload.Backend` : `noop` dans la configuration initiale ;
 - `Processing` : workers, file et délai d'arrêt.
+
+Les séquences canoniques sont générées depuis `MIDI.Channel` et `MIDI.CH` selon la
+section « Mute control » de Qu MIDI Protocol V1.9 :
+
+- `N = MIDI.Channel - 1` et status NOTE ON = `0x90 | N` ;
+- pour les inputs, `CH = 0x20 + (input - 1)` ;
+- Unmute / Mute off : vélocité `0x3F` ; Mute / Mute on : vélocité `0x7F`.
+
+Source : https://www.allen-heath.com/content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf
 
 Une unité systemd pourra fournir des surcharges plus tard. Les valeurs seront validées
 au démarrage avec des messages d'erreur actionnables.
@@ -152,13 +161,13 @@ pour les tests initiaux.
   binaires Linux sur la machine de développement.
 - Ne pas installer de dépendances ni modifier la configuration système sans accord.
 
-### Étape 1 — Validation matérielle et NRPN
+### Étape 1 — Validation matérielle et MIDI
 
 - Identifier les cartes avec `arecord -l` et `amidi -l`.
 - Vérifier les paramètres du périphérique avec `arecord --dump-hw-params`.
 - Capturer les messages réellement envoyés par la Qu-16 pour la tranche cible.
-- Confirmer les séquences NRPN, le canal MIDI et le routage USB 1/2 avant de figer
-  les valeurs par défaut.
+- Confirmer le canal MIDI, `CH` et le routage USB 1/2 avant de figer les valeurs
+  de la configuration.
 
 ### Étape 2 — Socle du projet
 
@@ -170,7 +179,7 @@ pour les tests initiaux.
 
 - Implémenter un parseur de flux d'octets tolérant aux messages fractionnés ou
   groupés.
-- Filtrer le canal et les messages NRPN configurés.
+- Filtrer le canal MIDI et le `CH` configurés.
 - Implémenter les transitions `idle`, `recording` et `stopping`.
 - Écrire des tests pour les messages incomplets, groupés, dupliqués, sur un autre
   canal et les transitions rapides.
@@ -229,7 +238,7 @@ Un seul fichier `README.md`, en français, doit couvrir l'ensemble de la documen
 
 - présentation, fonctionnalités et architecture ;
 - prérequis matériels et logiciels, installation et configuration ;
-- messages NRPN, canal MIDI et séquences Unmute/Mute ;
+- messages Note On, canal MIDI et `CH` ;
 - routage USB 1/2, format audio et vérifications ALSA ;
 - utilisation, simulation avec ALSA/`snd-virmidi` et validation avec la Qu-16 ;
 - développement sur macOS, tests unitaires et compilation croisée Linux ;
@@ -240,7 +249,7 @@ Un seul fichier `README.md`, en français, doit couvrir l'ensemble de la documen
 
 - Destination du transfert : encore à définir (`rclone`, HTTP/API ou SFTP). En
   attendant, utiliser le backend `noop` et conserver les MP3 localement.
-- Tranche ou mix à enregistrer, canal MIDI et séquences NRPN exacts.
+- Tranche ou mix à enregistrer, canal MIDI et `CH` exacts.
 - Répertoire local de stockage, capacité de rétention et comportement en cas de
   saturation du disque.
 - Politique pour Unmute pendant un enregistrement et pour les ouvertures/fermetures
@@ -260,3 +269,55 @@ Un seul fichier `README.md`, en français, doit couvrir l'ensemble de la documen
 - Les binaires ARM64 et ARMv7 se compilent et le service systemd est documenté.
 - La documentation permet une installation, une simulation et un déploiement sans
   connaissance du code source.
+
+## 9. Calcul des séquences MIDI depuis la configuration
+
+**Statut : implémenté.**
+
+### Configuration
+
+`app.MIDIConfig` utilise deux valeurs haut niveau :
+
+- `Channel` : canal MIDI Qu de 1 à 16 ; `N = Channel - 1` ;
+- `CH` : octet du channel/input mixer de 0 à 127. Input 1 = `0x20`, Input 2 =
+  `0x21`, Mix 1 = `0x60`.
+
+Les anciens champs hexadécimaux `Unmute` et `Mute` ont été retirés pour éviter deux
+sources de vérité. La configuration reste un struct Go compilé dans le binaire.
+
+### Génération et décodage
+
+`internal/midi` fournit :
+
+- `NoteOnOffSequence` pour construire une séquence NOTE ON suivie de NOTE OFF en
+  `[6]byte` ;
+- `MuteSequences` pour obtenir les séquences canoniques Unmute et Mute en `[6]byte` ;
+- `NewNoteDecoder` pour décoder les événements réellement lus.
+
+Le générateur utilise `status = 0x90 | (Channel - 1)`, les vélocités canoniques
+`0x3F` (Unmute) et `0x7F` (Mute), puis un NOTE OFF à vélocité `0x00`.
+
+Le décodeur Note On ignore NOTE OFF et la vélocité `00`, classe les vélocités
+`01–3F` comme Unmute et `40–7F` comme Mute, et filtre sur le canal MIDI et le `CH`
+configurés. Il gère les messages fractionnés, coalescés et le running status.
+L'application utilise ce décodeur ; le générateur reste utile pour la documentation
+et les tests.
+
+### Tests et documentation
+
+- Tests table-driven pour Input 1, Input 2, Mix 1, plusieurs canaux MIDI et les
+  valeurs invalides.
+- Tests des messages fractionnés/coalescés, NOTE OFF ignoré, running status et
+  limites de vélocité `01`, `3F`, `40`, `7F`.
+- `README.md` documente les formules, les exemples, le PDF et la distinction Qu `N`
+  / DAW `N+1`.
+- Une future unité systemd pourra fournir `Channel` et `CH` comme surcharges.
+
+### Critères d'acceptation
+
+- Changer uniquement `MIDI.Channel` et `MIDI.CH` suffit à cibler une autre entrée
+  ou un autre mix.
+- Les séquences générées correspondent aux exemples du PDF.
+- Les tests unitaires macOS passent sans ALSA ni console.
+- La documentation ne présente plus les séquences hexadécimales comme une donnée à
+  modifier manuellement.

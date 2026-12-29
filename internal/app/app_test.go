@@ -250,3 +250,37 @@ func TestChannelFilterIgnoresOtherChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDecoderUsesConfiguredCH(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.MIDI.CH = 0x21
+	factory := &fakeFactory{newFunc: func(name string, args ...string) pipeline.Process {
+		return &fakeProcess{}
+	}}
+	postProcessor := &fakePostProcessor{enqueued: make(chan string, 1)}
+	application, err := New(cfg, factory, postProcessor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, event := range application.decoder.Push([]byte{0x90, 0x20, 0x3f}) {
+		if err := application.HandleEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if application.State() != StateIdle {
+		t.Fatalf("wrong CH started recording: %v", application.State())
+	}
+
+	for _, event := range application.decoder.Push([]byte{0x90, 0x21, 0x3f}) {
+		if err := application.HandleEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if application.State() != StateRecording {
+		t.Fatalf("configured CH did not start recording: %v", application.State())
+	}
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

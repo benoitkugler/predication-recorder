@@ -18,8 +18,8 @@ const (
 	EventMute
 )
 
-// Event is a recognized Unmute or Mute sequence. Channel is one-based when the
-// first byte is a MIDI channel voice status; it is zero for other status bytes.
+// Event is a recognized Unmute or Mute event. Channel is one-based for a MIDI
+// channel voice status; it is zero for other status bytes.
 type Event struct {
 	Type    EventType
 	Channel int
@@ -166,8 +166,10 @@ func (m *Matcher) retainPrefix() {
 }
 
 func channelFromStatus(status byte) int {
-	if status&0xf0 == 0xb0 {
+	switch status & 0xf0 {
+	case 0x80, 0x90, 0xa0, 0xb0, 0xc0, 0xd0, 0xe0:
 		return int(status&0x0f) + 1
+	default:
+		return 0
 	}
-	return 0
 }

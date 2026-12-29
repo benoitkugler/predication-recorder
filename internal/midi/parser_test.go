@@ -6,16 +6,16 @@ import (
 )
 
 const (
-	testUnmute = "B0 63 00 B0 62 00 B0 06 00"
-	testMute   = "B0 63 00 B0 62 00 B0 06 01"
+	testUnmute = "90 20 3F 90 20 00"
+	testMute   = "90 20 7F 90 20 00"
 )
 
 func TestParseHexForms(t *testing.T) {
 	t.Parallel()
 	for _, input := range []string{
-		"B0 63 00 B0 62 00 B0 06 00",
+		"90 20 3F 90 20 00",
 		"B0,63,00,B0,62,00,B0,06,00",
-		"B0630000B0620000B0060000",
+		"90203F902000",
 		"0xB0 0x63 0x00",
 	} {
 		got, err := ParseHex(input)
@@ -36,7 +36,7 @@ func TestParseHexForms(t *testing.T) {
 
 func TestParseAmidiLineWithTimestamp(t *testing.T) {
 	t.Parallel()
-	got, err := ParseAmidiLine("00:00:00.000 B0 63 00 B0 62 00 B0 06 00")
+	got, err := ParseAmidiLine("00:00:00.000 90 20 3F 90 20 00")
 	if err != nil {
 		t.Fatalf("ParseAmidiLine returned error: %v", err)
 	}
@@ -111,11 +111,11 @@ func TestMatcherDiscardsLargeNoiseBuffer(t *testing.T) {
 
 func TestMatcherReportsChannel(t *testing.T) {
 	t.Parallel()
-	matcher, err := NewMatcher("B1 63 00 B1 62 00 B1 06 00", testMute)
+	matcher, err := NewMatcher("91 20 3F 91 20 00", "91 20 7F 91 20 00")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sequence, _ := ParseHex("B1 63 00 B1 62 00 B1 06 00")
+	sequence, _ := ParseHex("91 20 3F 91 20 00")
 	events := matcher.Push(sequence)
 	if len(events) != 1 || events[0].Channel != 2 {
 		t.Fatalf("unexpected events: %#v", events)

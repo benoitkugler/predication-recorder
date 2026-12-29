@@ -20,8 +20,7 @@ func main() {
 		MIDI: app.MIDIConfig{
 			Device:  "hw:CARD=Qu16,DEV=0",
 			Channel: 1,
-			Unmute:  app.DefaultUnmute,
-			Mute:    app.DefaultMute,
+			CH:      app.DefaultCH,
 		},
 		Audio: app.AudioConfig{
 			Device:       "hw:CARD=Qu16,DEV=0",
