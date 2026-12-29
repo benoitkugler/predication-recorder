@@ -1,0 +1,252 @@
+package app
+
+import (
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"predication-recorder/internal/midi"
+	"predication-recorder/internal/pipeline"
+)
+
+type fakeProcess struct {
+	startErr    error
+	waitErr     error
+	started     chan struct{}
+	waitStarted chan struct{}
+	releaseWait chan struct{}
+	signals     chan os.Signal
+	startOnce   sync.Once
+	waitOnce    sync.Once
+}
+
+func (p *fakeProcess) Start() error {
+	if p.started != nil {
+		p.startOnce.Do(func() { close(p.started) })
+	}
+	return p.startErr
+}
+
+func (p *fakeProcess) Wait() error {
+	if p.waitStarted != nil {
+		p.waitOnce.Do(func() { close(p.waitStarted) })
+	}
+	if p.releaseWait != nil {
+		<-p.releaseWait
+	}
+	return p.waitErr
+}
+
+func (p *fakeProcess) Signal(signal os.Signal) error {
+	if p.signals != nil {
+		p.signals <- signal
+	}
+	return nil
+}
+
+func (p *fakeProcess) Kill() error { return nil }
+
+func (p *fakeProcess) StdoutPipe() (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
+type fakeFactory struct {
+	mu      sync.Mutex
+	names   []string
+	newFunc func(name string, args ...string) pipeline.Process
+}
+
+func (f *fakeFactory) New(name string, args ...string) pipeline.Process {
+	f.mu.Lock()
+	f.names = append(f.names, name)
+	f.mu.Unlock()
+	if f.newFunc != nil {
+		return f.newFunc(name, args...)
+	}
+	return &fakeProcess{}
+}
+
+type fakePostProcessor struct {
+	enqueued chan string
+	closed   bool
+	mu       sync.Mutex
+}
+
+func (p *fakePostProcessor) Enqueue(path string) error {
+	p.enqueued <- path
+	return nil
+}
+
+func (p *fakePostProcessor) Close() error {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
+	return nil
+}
+
+func testConfig(t *testing.T) Config {
+	t.Helper()
+	cfg := defaultConfig
+	cfg.Storage.WorkDir = t.TempDir()
+	cfg.Storage.RecordingsDir = t.TempDir()
+	cfg.Processing.StopTimeout = 1
+	return cfg
+}
+
+func waitForSignal(t *testing.T, ch <-chan struct{}, description string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for %s", description)
+	}
+}
+
+func TestMuteFinalizesAsynchronously(t *testing.T) {
+	cfg := testConfig(t)
+	process := &fakeProcess{
+		waitStarted: make(chan struct{}),
+		releaseWait: make(chan struct{}),
+		signals:     make(chan os.Signal, 1),
+	}
+	factory := &fakeFactory{newFunc: func(name string, args ...string) pipeline.Process {
+		if name == "arecord" {
+			return process
+		}
+		return &fakeProcess{}
+	}}
+	postProcessor := &fakePostProcessor{enqueued: make(chan string, 1)}
+	application, err := New(cfg, factory, postProcessor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := application.HandleEvent(midi.Event{Type: midi.EventUnmute, Channel: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if application.State() != StateRecording {
+		t.Fatalf("state after Unmute = %v, want recording", application.State())
+	}
+	if err := application.HandleEvent(midi.Event{Type: midi.EventMute, Channel: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if application.State() != StateStopping {
+		t.Fatalf("state after Mute = %v, want stopping", application.State())
+	}
+	waitForSignal(t, process.waitStarted, "arecord Wait")
+	select {
+	case signal := <-process.signals:
+		if signal != os.Interrupt {
+			t.Fatalf("signal = %v, want os.Interrupt", signal)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("arecord did not receive interrupt")
+	}
+	close(process.releaseWait)
+	select {
+	case path := <-postProcessor.enqueued:
+		if path == "" {
+			t.Fatal("empty WAV path enqueued")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("WAV was not enqueued")
+	}
+	waitForSignal(t, func() <-chan struct{} {
+		ch := make(chan struct{})
+		go func() {
+			for application.State() != StateIdle {
+				time.Sleep(time.Millisecond)
+			}
+			close(ch)
+		}()
+		return ch
+	}(), "idle state")
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewUnmuteCanStartWhilePreviousRecordingStops(t *testing.T) {
+	cfg := testConfig(t)
+	first := &fakeProcess{
+		waitStarted: make(chan struct{}),
+		releaseWait: make(chan struct{}),
+	}
+	second := &fakeProcess{}
+	var mu sync.Mutex
+	arecordCount := 0
+	factory := &fakeFactory{newFunc: func(name string, args ...string) pipeline.Process {
+		if name != "arecord" {
+			return &fakeProcess{}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		arecordCount++
+		if arecordCount == 1 {
+			return first
+		}
+		return second
+	}}
+	postProcessor := &fakePostProcessor{enqueued: make(chan string, 2)}
+	application, err := New(cfg, factory, postProcessor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := application.HandleEvent(midi.Event{Type: midi.EventUnmute, Channel: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.HandleEvent(midi.Event{Type: midi.EventMute, Channel: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitForSignal(t, first.waitStarted, "first arecord Wait")
+	if err := application.HandleEvent(midi.Event{Type: midi.EventUnmute, Channel: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if application.State() != StateRecording {
+		t.Fatalf("state after rapid Unmute = %v, want recording", application.State())
+	}
+	close(first.releaseWait)
+	select {
+	case <-postProcessor.enqueued:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first WAV was not enqueued")
+	}
+	if application.State() != StateRecording {
+		t.Fatalf("old finalizer changed new recording state to %v", application.State())
+	}
+	if err := application.HandleEvent(midi.Event{Type: midi.EventMute, Channel: 1}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-postProcessor.enqueued:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second WAV was not enqueued")
+	}
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChannelFilterIgnoresOtherChannels(t *testing.T) {
+	cfg := testConfig(t)
+	factory := &fakeFactory{}
+	postProcessor := &fakePostProcessor{enqueued: make(chan string, 1)}
+	application, err := New(cfg, factory, postProcessor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := application.HandleEvent(midi.Event{Type: midi.EventUnmute, Channel: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if application.State() != StateIdle {
+		t.Fatalf("other channel started recording: %v", application.State())
+	}
+	if len(factory.names) != 0 {
+		t.Fatalf("unexpected subprocesses: %#v", factory.names)
+	}
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,155 @@
+# Qu-16 Automated Audio Recorder
+
+Enregistreur audio autonome pour une console Allen & Heath Qu-16 connectée à un
+Raspberry Pi sous Linux. Le programme écoute les événements MIDI, capture le mix
+stéréo avec ALSA, convertit les WAV en MP3 avec FFmpeg et conserve les fichiers
+localement tant que la destination distante n'est pas configurée.
+
+> **État actuel :** la base Go portable et ses tests unitaires sont implémentés.
+> La capture ALSA, la simulation `snd-virmidi`, la validation avec la console et le
+> service systemd restent à valider sur Linux/Raspberry Pi.
+
+## Architecture
+
+Le binaire Go ne gère pas les échantillons audio directement. Il orchestre les
+outils Linux natifs :
+
+1. `amidi` fournit le flux MIDI de la Qu-16 ;
+2. `arecord` capture le WAV stéréo 48 kHz / 24 bits ;
+3. `SIGINT` finalise proprement le WAV à Mute ;
+4. FFmpeg convertit le WAV en MP3 ;
+5. le backend `noop` journalise le MP3 et le conserve localement, sans accès réseau.
+
+La structure interne est volontairement limitée à trois packages :
+
+- `internal/app` : configuration, orchestration et machine à états ;
+- `internal/midi` : décodage du flux `amidi` et reconnaissance des séquences ;
+- `internal/pipeline` : sous-processus, file de traitement, FFmpeg et `noop`.
+
+## Prérequis
+
+### Pour développer et tester sur macOS
+
+- Go 1.22 ou plus récent.
+- Aucun outil ALSA n'est nécessaire pour les tests unitaires : les sous-processus
+  sont remplacés par des faux dans les tests.
+
+Vérifications :
+
+```sh
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+Le `ffmpeg` installé sur une machine macOS n'est pas nécessaire pour ces tests.
+Les tests Linux d'intégration ne doivent pas être exécutés sur macOS.
+
+### Pour utiliser sur Raspberry Pi OS/Linux
+
+- Raspberry Pi OS Lite, de préférence en 64 bits sur un Pi 4/5 ;
+- `alsa-utils` (`amidi` et `arecord`) ;
+- `ffmpeg` avec l'encodeur `libmp3lame` ;
+- Go uniquement sur la machine de compilation, pas nécessairement sur le Pi.
+
+Sur Debian/Ubuntu/Raspberry Pi OS :
+
+```sh
+sudo apt update
+sudo apt install alsa-utils ffmpeg
+arecord -l
+amidi -l
+```
+
+## Configuration compilée
+
+La configuration initiale est un struct `app.Config` dans
+`cmd/qu16-recorder/main.go`. Ses valeurs sont compilées dans le binaire ; aucun
+fichier de configuration JSON n'est lu au démarrage. Pour la modifier, changer ce
+struct puis recompiler le programme.
+
+Champs principaux :
+
+- `MIDI.Device` : port ALSA MIDI, par exemple `hw:CARD=Qu16,DEV=0` ;
+- `MIDI.Channel` : canal MIDI sur une base de 1 à 16 ; `0` désactive le filtrage ;
+- `MIDI.Unmute` et `MIDI.Mute` : séquences hexadécimales complètes ;
+- `Audio.Device`, `Audio.Channels`, `Audio.SampleRate`, `Audio.SampleFormat` :
+  format de capture ;
+- `Storage.WorkDir` : WAV temporaires ;
+- `Storage.RecordingsDir` : MP3 finaux conservés localement ;
+- `Upload.Backend` : `noop` pour le fonctionnement actuel ;
+- `Processing` : workers, taille de file et délai d'arrêt d'`arecord` en secondes.
+
+Les séquences de la configuration reprennent le brouillon pour Input 1 / canal MIDI 1 :
+
+```text
+Unmute : B0 63 00 B0 62 00 B0 06 00
+Mute   : B0 63 00 B0 62 00 B0 06 01
+```
+
+Elles sont copiées littéralement des variables `unmuteHex` et `muteHex` du brouillon
+Go fourni avec la description produit. Le commentaire de ce brouillon les présente
+comme un exemple pour `Input 1 (00)` sur le canal MIDI 1 (`B0`). Il s'agit donc d'une
+valeur de départ, et non d'une validation matérielle de la Qu-16. Vérifier les messages
+réellement envoyés avec `amidi -d` avant le déploiement.
+Le parseur accepte les messages fractionnés ou regroupés et ne dépend pas des sauts
+de ligne de `amidi`.
+
+Une unité systemd pourra fournir des surcharges de configuration plus tard. L'interface
+de ces surcharges sera définie avec le déploiement, sans réintroduire de fichier JSON.
+
+## Compilation et exécution
+
+Sur la machine de développement :
+
+```sh
+go build -o qu16-recorder ./cmd/qu16-recorder
+./qu16-recorder
+```
+
+Sur macOS, l'exécution réelle attendra un message d'erreur si `amidi` ou `arecord`
+est absent ; c'est normal. Les tests unitaires ne dépendent pas de ces exécutables.
+
+Compilation croisée Linux depuis macOS :
+
+```sh
+GOOS=linux GOARCH=arm64 go build -o qu16-recorder-arm64 ./cmd/qu16-recorder
+GOOS=linux GOARCH=arm GOARM=7 go build -o qu16-recorder-armv7 ./cmd/qu16-recorder
+```
+
+Choisir `arm64` pour un OS `aarch64`, ou `arm` avec `GOARM=7` pour un OS `armv7l`.
+
+## Routage Qu-16 et validation Linux
+
+Dans la console, assigner le mix ou la tranche à enregistrer aux canaux USB 1 et 2 :
+
+```text
+Setup > I/O Patch > USB Audio
+```
+
+Sur Linux, avant le premier enregistrement :
+
+1. vérifier `arecord -l` et `amidi -l` ;
+2. adapter `CARD=Qu16`, le port MIDI et les séquences NRPN ;
+3. lancer le programme compilé avec `./qu16-recorder` ;
+4. ouvrir puis fermer le Mute de la tranche cible ;
+5. vérifier le WAV finalisé, le MP3 produit et sa conservation avec `noop`.
+
+La simulation sans console utilisera ALSA et le module `snd-virmidi` dans une étape
+Linux ultérieure. Elle n'est pas exécutée sur macOS.
+
+## Comportement en cas d'erreur
+
+- Un échec de démarrage d'`arecord` ne fait pas démarrer de traitement.
+- Un échec FFmpeg conserve le WAV pour diagnostic et ne supprime pas le fichier.
+- Le WAV n'est supprimé qu'après une conversion MP3 réussie.
+- En mode `noop`, aucun réseau n'est contacté et le MP3 final reste dans
+  `storage.recordings_dir`.
+- À l'arrêt du service, la capture active est interrompue et les fichiers en file
+  sont traités avant la sortie.
+
+## Points encore à configurer
+
+La destination finale du MP3 reste à choisir (`rclone`, HTTP/API ou SFTP). Le backend
+réel, les identifiants, la rétention disque et le service systemd seront ajoutés
+lorsque ces choix seront disponibles.
