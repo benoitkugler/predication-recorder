@@ -22,6 +22,8 @@ type Config struct {
 
 // MIDIConfig identifies the amidi port and the mixer target to listen to.
 type MIDIConfig struct {
+	// Device is the ALSA MIDI input port passed to amidi:
+	// amidi -p <MIDI.Device> -d
 	Device string
 	// Channel is the one-based Qu MIDI channel, from 1 to 16.
 	Channel int
