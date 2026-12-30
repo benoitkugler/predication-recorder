@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"predication-recorder/internal/app"
@@ -38,10 +39,41 @@ func main() {
 			StopTimeout: 5,
 		},
 	}
+	cfg, err := configFromEnv(cfg)
+	if err != nil {
+		log.Printf("Erreur fatale : %v", err)
+		os.Exit(1)
+	}
 	if err := run(cfg); err != nil {
 		log.Printf("Erreur fatale : %v", err)
 		os.Exit(1)
 	}
+}
+
+// configFromEnv applies optional overrides to the compiled configuration. This
+// allows running the final binary against simulated ALSA devices without
+// recompiling; all values remain subject to Config.Validate.
+func configFromEnv(cfg app.Config) (app.Config, error) {
+	if v := os.Getenv("QU16_MIDI_DEVICE"); v != "" {
+		cfg.MIDI.Device = v
+	}
+	if v := os.Getenv("QU16_AUDIO_DEVICE"); v != "" {
+		cfg.Audio.Device = v
+	}
+	if v := os.Getenv("QU16_RECORDINGS_DIR"); v != "" {
+		cfg.Storage.RecordingsDir = v
+	}
+	if v := os.Getenv("QU16_WORK_DIR"); v != "" {
+		cfg.Storage.WorkDir = v
+	}
+	if v := os.Getenv("QU16_SAMPLE_RATE"); v != "" {
+		rate, err := strconv.Atoi(v)
+		if err != nil {
+			return cfg, fmt.Errorf("invalid QU16_SAMPLE_RATE %q: %w", v, err)
+		}
+		cfg.Audio.SampleRate = rate
+	}
+	return cfg, nil
 }
 
 func run(cfg app.Config) error {

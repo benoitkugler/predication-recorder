@@ -100,11 +100,39 @@ Si un outil ou un périphérique est absent, le test concerné est ignoré avec 
 message explicite. Aucun test ne modifie la configuration système et tous les
 fichiers créés sont placés dans des répertoires temporaires.
 
+### Simulation complète avec le binaire final
+
+Le script `scripts/simulate-linux.sh` exécute un cycle réel avec le binaire Go
+compilé, sans console Qu-16 : il détecte une paire de ports `snd-virmidi`,
+configure la boucle avec `aconnect`, compile `./cmd/qu16-recorder`, injecte les
+séquences Unmute (`90 20 3F 90 20 00`) puis Mute (`90 20 7F 90 20 00`), et
+vérifie la chaîne complète `amidi` → `arecord` → WAV → `ffmpeg` → MP3 → `noop`,
+puis l'arrêt propre par `SIGTERM`.
+
+```sh
+sudo modprobe snd-virmidi   # si ce n'est pas déjà fait
+./scripts/simulate-linux.sh
+```
+
+Le script affiche la durée écoulée entre l'injection d'Unmute et celle de Mute,
+puis la durée du MP3 produit (via `ffprobe`, si disponible), ce qui permet de
+vérifier que l'enregistrement correspond bien à la fenêtre de capture.
+
+Les artefacts sont conservés dans `./simulation/` (ignoré par Git) :
+`qu16-recorder`, `recorder.log`, `work/` et `recordings/`. Le périphérique
+d'enregistrement peut être choisi avec `QU16_AUDIO_DEVICE` (par défaut
+`default`), la fréquence avec `QU16_SAMPLE_RATE` (par défaut `16000`). Le binaire est
+recompilé à chaque exécution du script.
+
 ## Configuration compilée
 
 La configuration initiale est un struct `app.Config` dans
 `cmd/qu16-recorder/main.go`. Ses valeurs sont compilées dans le binaire ; aucun
-fichier de configuration JSON n'est lu au démarrage.
+fichier de configuration JSON n'est lu au démarrage. Des surcharges ponctuelles
+sont possibles par variables d'environnement (`QU16_MIDI_DEVICE`,
+`QU16_AUDIO_DEVICE`, `QU16_RECORDINGS_DIR`, `QU16_WORK_DIR`,
+`QU16_SAMPLE_RATE`), notamment pour la simulation ; elles sont validées de la
+même manière que la configuration compilée.
 
 Champs principaux :
 

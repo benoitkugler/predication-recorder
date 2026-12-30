@@ -147,6 +147,7 @@ func (p *Processor) processFile(wavPath string) error {
 	if err := os.Remove(wavPath); err != nil {
 		return fmt.Errorf("remove temporary WAV %s: %w", wavPath, err)
 	}
+	p.logger.Printf("Conversion MP3 terminée : %s -> %s (WAV supprimé)", wavPath, mp3Path)
 	if err := p.uploader.Upload(mp3Path); err != nil {
 		return fmt.Errorf("upload %s: %w", mp3Path, err)
 	}
