@@ -212,6 +212,34 @@ GOOS=linux GOARCH=arm GOARM=7 go build -o qu16-recorder-armv7 ./cmd/qu16-recorde
 
 Choisir `arm64` pour un OS `aarch64`, ou `arm` avec `GOARM=7` pour un OS `armv7l`.
 
+## Service systemd
+
+L'unité `deploy/qu16-recorder.service` lance le binaire sous l'utilisateur `pi`
+avec le groupe complémentaire `audio` (accès à `/dev/snd/*`). Elle définit les
+chemins `/home/pi/qu16-recorder/{work,recordings}` et les périphériques Qu-16 par
+`Environment=` ; pour changer de périphérique ou de fréquence, modifier ces lignes
+puis exécuter `systemctl daemon-reload` et `systemctl restart qu16-recorder`.
+
+Installation sur le Raspberry Pi (après avoir copié le binaire ARM correspondant) :
+
+```sh
+groups pi                         # doit contenir audio
+arecord -l
+amidi -l
+mkdir -p /home/pi/qu16-recorder/{recordings,work}
+sudo install -m 0755 qu16-recorder-arm64 /usr/local/bin/qu16-recorder
+sudo cp deploy/qu16-recorder.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now qu16-recorder
+journalctl -u qu16-recorder -f
+```
+
+Le service redémarre automatiquement en cas d'échec. Sur `SIGTERM` ou
+`systemctl stop`, il interrompt la capture active, attend sa finalisation puis
+traite les fichiers en file avant de quitter ; `TimeoutStopSec=30` laisse la
+marge nécessaire. Le backend `noop` ne nécessite pas de dépendance réseau ;
+`After=network-online.target` sera ajouté avec le backend de transfert réel.
+
 ## Routage Qu-16 et validation Linux
 
 Dans la console, assigner le mix ou la tranche à enregistrer aux canaux USB 1 et 2 :
@@ -244,5 +272,5 @@ Pour simuler le flux MIDI sans console, utiliser `./scripts/simulate-linux.sh`
 ## Points encore à configurer
 
 La destination finale du MP3 reste à choisir (`rclone`, HTTP/API ou SFTP). Le backend
-réel, les identifiants, la rétention disque et le service systemd seront ajoutés
-lorsque ces choix seront disponibles.
+réel, les identifiants et la rétention disque seront ajoutés lorsque ces choix
+seront disponibles.

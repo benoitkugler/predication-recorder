@@ -1,0 +1,26 @@
+[Unit]
+Description=Qu-16 Automated Audio Recorder
+After=alsa-restore.service sound.target
+Wants=alsa-restore.service
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+SupplementaryGroups=audio
+WorkingDirectory=/home/pi/qu16-recorder
+Environment=QU16_MIDI_DEVICE=hw:CARD=Qu16,DEV=0
+Environment=QU16_AUDIO_DEVICE=hw:CARD=Qu16,DEV=0
+Environment=QU16_RECORDINGS_DIR=/home/pi/qu16-recorder/recordings
+Environment=QU16_WORK_DIR=/home/pi/qu16-recorder/work
+Environment=QU16_SAMPLE_RATE=16000
+ExecStart=/usr/local/bin/qu16-recorder
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=qu16-recorder
+
+[Install]
+WantedBy=multi-user.target
