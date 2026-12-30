@@ -33,9 +33,15 @@ type MIDIConfig struct {
 
 // AudioConfig configures the ALSA arecord capture.
 type AudioConfig struct {
-	Device       string
-	Channels     int
-	SampleRate   int
+	// Device is passed to arecord -D.
+	Device string
+	// Channels maps to arecord -c/--channels: 1 for mono, 2 for stereo.
+	Channels int
+	// SampleRate maps to arecord -r/--rate in Hz. Common values are 8000
+	// (telephony), 16000 (voice), 44100 (CD), and 48000 (video/DAT).
+	SampleRate int
+	// SampleFormat maps to arecord -f/--format. Common values are cd, dat,
+	// S16_LE, and U8; this project currently uses S24_3LE (24-bit little-endian).
 	SampleFormat string
 }
 
@@ -50,11 +56,14 @@ type UploadConfig struct {
 	Backend string
 }
 
-// ProcessingConfig configures workers, queue capacity, and recording stop timeout.
+// ProcessingConfig configures queue capacity and recording stop timeout.
 type ProcessingConfig struct {
-	Workers     int
-	QueueSize   int
-	StopTimeout int // seconds
+	// QueueSize is the maximum number of WAV paths waiting in the bounded
+	// processing queue. It must be positive; the initial configuration uses 4.
+	QueueSize int
+	// StopTimeout is the maximum number of seconds to wait for arecord after
+	// SIGINT before killing it. It must be positive; the initial value is 5.
+	StopTimeout int
 }
 
 // Validate checks all values needed before starting system subprocesses.
@@ -88,9 +97,6 @@ func (c Config) Validate() error {
 	}
 	if c.Upload.Backend != "noop" {
 		return fmt.Errorf("upload.backend %q is not supported yet; use noop", c.Upload.Backend)
-	}
-	if c.Processing.Workers <= 0 {
-		return fmt.Errorf("processing.workers must be positive")
 	}
 	if c.Processing.QueueSize <= 0 {
 		return fmt.Errorf("processing.queue_size must be positive")

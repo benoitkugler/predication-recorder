@@ -25,7 +25,7 @@ func main() {
 		Audio: app.AudioConfig{
 			Device:       "hw:CARD=Qu16,DEV=0",
 			Channels:     2,
-			SampleRate:   48000,
+			SampleRate:   16000,
 			SampleFormat: "S24_3LE",
 		},
 		Storage: app.StorageConfig{
@@ -34,7 +34,6 @@ func main() {
 		},
 		Upload: app.UploadConfig{Backend: "noop"},
 		Processing: app.ProcessingConfig{
-			Workers:     1,
 			QueueSize:   4,
 			StopTimeout: 5,
 		},
@@ -61,7 +60,6 @@ func run(cfg app.Config) error {
 		Factory:       factory,
 		Uploader:      uploader,
 		RecordingsDir: cfg.Storage.RecordingsDir,
-		Workers:       cfg.Processing.Workers,
 		QueueSize:     cfg.Processing.QueueSize,
 		Logger:        log.Default(),
 	})

@@ -74,12 +74,32 @@ Champs principaux :
 - `MIDI.Channel` : canal MIDI Qu sur une base de 1 à 16 ;
 - `MIDI.CH` : channel/input mixer de 0 à 127 (`0x20` = Input 1, `0x21` = Input 2,
   `0x60` = Mix 1) ;
-- `Audio.Device`, `Audio.Channels`, `Audio.SampleRate`, `Audio.SampleFormat` :
-  format de capture ;
+- `Audio.Device` : périphérique ALSA passé à `arecord -D` ;
 - `Storage.WorkDir` : WAV temporaires ;
 - `Storage.RecordingsDir` : MP3 finaux conservés localement ;
 - `Upload.Backend` : `noop` pour le fonctionnement actuel ;
-- `Processing` : workers, taille de file et délai d'arrêt d'`arecord` en secondes.
+- `Processing` : file bornée et délai d'arrêt d'`arecord` ; un worker unique est utilisé.
+
+### Audio (`arecord`)
+
+| Option | Nom complet | Rôle | Valeurs courantes |
+|---|---|---|---|
+| `-f` | `--format` | Définit le format d'échantillonnage (encodage et profondeur de bits). | `cd` (16 bits, 44.1 kHz, stéréo), `dat` (16 bits, 48 kHz, stéréo), `S16_LE` (16 bits signé, Little Endian), `U8` (8 bits non signé). |
+| `-r` | `--rate` | Définit la fréquence d'échantillonnage en Hertz (Hz). | `8000` (téléphonie), `16000` (voix), `44100` (qualité CD), `48000` (vidéo/DAT). |
+| `-c` | `--channels` | Définit le nombre de canaux audio. | `1` (mono), `2` (stéréo). |
+
+La configuration actuelle utilise `Audio.SampleFormat = "S24_3LE"` (24 bits signé,
+little endian), `Audio.SampleRate = 48000` et `Audio.Channels = 2`.
+
+### Processing
+
+| Champ | Rôle | Valeur initiale | Validation |
+|---|---|---:|---|
+| `Processing.QueueSize` | Capacité de la file bornée contenant les chemins WAV en attente de traitement. Une file pleine bloque l’ajout jusqu’à ce qu’un worker libère de la place. | `4` | Strictement positive. |
+| `Processing.StopTimeout` | Délai maximal en secondes pour attendre `arecord` après `SIGINT` avant de le tuer. | `5` | Strictement positif. |
+
+`QueueSize` est transmis au `pipeline.Processor`, qui utilise un worker unique.
+`StopTimeout` est utilisé pendant la finalisation de l’enregistrement.
 
 Les séquences canoniques sont calculées à partir de `MIDI.Channel` et `MIDI.CH`
 selon la section « Mute control » du document
@@ -101,8 +121,8 @@ Exemples générés :
 L'application utilise un décodeur Note On qui ignore NOTE OFF et la vélocité `00`,
 puis classe les vélocités `01–3F` comme Unmute et `40–7F` comme Mute. Il filtre aussi
 sur le canal MIDI et le `CH` configurés, et accepte les messages fractionnés,
-coalescés ou avec running status. Les fonctions `midi.muteSequences` et
-`midi.noteOnOffSequence` fournissent les séquences canoniques sous forme de `[6]byte`
+coalescés ou avec running status. Les fonctions `midi.MuteSequences` et
+`midi.NoteOnOffSequence` fournissent les séquences canoniques sous forme de `[6]byte`
 pour la documentation et les tests.
 
 Les fonctions Qu utilisent le canal `N` ; les strips DAW utilisent `N+1`. Ne pas

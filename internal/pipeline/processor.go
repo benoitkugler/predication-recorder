@@ -42,7 +42,6 @@ type Options struct {
 	Factory       ProcessFactory
 	Uploader      Uploader
 	RecordingsDir string
-	Workers       int
 	QueueSize     int
 	Logger        *log.Logger
 }
@@ -72,9 +71,6 @@ func NewProcessor(options Options) *Processor {
 	if options.Logger == nil {
 		options.Logger = log.Default()
 	}
-	if options.Workers <= 0 {
-		options.Workers = 1
-	}
 	if options.QueueSize <= 0 {
 		options.QueueSize = 4
 	}
@@ -85,10 +81,12 @@ func NewProcessor(options Options) *Processor {
 		logger:        options.Logger,
 		queue:         make(chan string, options.QueueSize),
 	}
-	p.wg.Add(options.Workers)
-	for i := 0; i < options.Workers; i++ {
-		go p.worker()
-	}
+
+	// processorWorkerCount is fixed because a single worker is sufficient for the
+	// initial recorder and keeps resource use bounded on the Raspberry Pi.
+	p.wg.Add(1)
+	go p.worker()
+
 	return p
 }
 
@@ -106,7 +104,7 @@ func (p *Processor) Enqueue(wavPath string) error {
 	return nil
 }
 
-// Close stops accepting work, drains queued files, and waits for workers.
+// Close stops accepting work, drains queued files, and waits for the worker.
 func (p *Processor) Close() error {
 	p.closeOnce.Do(func() {
 		p.mu.Lock()
@@ -118,9 +116,9 @@ func (p *Processor) Close() error {
 	return nil
 }
 
-// ProcessFile converts one WAV file to MP3, removes the WAV after successful
+// processFile converts one WAV file to MP3, removes the WAV after successful
 // conversion, and passes the final MP3 to the configured uploader.
-func (p *Processor) ProcessFile(wavPath string) error {
+func (p *Processor) processFile(wavPath string) error {
 	if wavPath == "" {
 		return fmt.Errorf("WAV path cannot be empty")
 	}
@@ -170,7 +168,7 @@ func (p *Processor) mp3Path(wavPath string) (string, error) {
 func (p *Processor) worker() {
 	defer p.wg.Done()
 	for wavPath := range p.queue {
-		if err := p.ProcessFile(wavPath); err != nil {
+		if err := p.processFile(wavPath); err != nil {
 			p.logger.Printf("Erreur de traitement de %s : %v", wavPath, err)
 		}
 	}

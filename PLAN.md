@@ -47,8 +47,8 @@ transfert), mais les points suivants doivent être traités :
    défaut. Le répertoire, le format des noms et la conservation des fichiers en cas
    d'erreur doivent être configurables.
 5. **Traitement non borné des fichiers.** Une goroutine par fichier peut saturer le
-   Raspberry Pi. Prévoir une file bornée et un ou plusieurs workers, avec des
-   nouvelles tentatives pour le transfert.
+   Raspberry Pi. Prévoir une file bornée et un worker unique, avec des nouvelles
+   tentatives pour le transfert.
 6. **Erreurs et arrêt du programme.** Il faut vérifier `scanner.Err()`, attendre et
    contrôler `amidi`, gérer les erreurs FFmpeg et `os.Remove`, et arrêter proprement
    les sous-processus sur SIGTERM/SIGINT.
@@ -120,13 +120,15 @@ fichier JSON. Les champs sont :
 - `MIDI.Device` : par exemple `hw:CARD=Qu16,DEV=0` ;
 - `MIDI.Channel` : canal MIDI Qu de 1 à 16 ;
 - `MIDI.CH` : channel/input mixer de 0 à 127 ;
-- `Audio.Device` et `Audio.Channels` : périphérique ALSA et canaux USB 1/2 ;
-- `Audio.SampleRate` : `48000` ;
-- `Audio.SampleFormat` : `S24_3LE` ;
+- `Audio.Device` : périphérique ALSA passé à `arecord -D` ;
+- `Audio.Channels` : option `-c`/`--channels` (1 mono, 2 stéréo), ici USB 1/2 ;
+- `Audio.SampleRate` : option `-r`/`--rate` en Hz, ici `16000` ;
+- `Audio.SampleFormat` : option `-f`/`--format`, ici `S24_3LE` ;
 - `Storage.RecordingsDir` : répertoire local persistant ;
 - `Storage.WorkDir` : répertoire des fichiers en cours de traitement ;
 - `Upload.Backend` : `noop` dans la configuration initiale ;
-- `Processing` : workers, file et délai d'arrêt.
+- `Processing.QueueSize` : capacité de la file bornée de WAV en attente, ici `4` ;
+- `Processing.StopTimeout` : délai maximal en secondes avant de tuer `arecord`, ici `5`.
 
 Les séquences canoniques sont générées depuis `MIDI.Channel` et `MIDI.CH` selon la
 section « Mute control » de Qu MIDI Protocol V1.9 :
@@ -199,7 +201,7 @@ pour les tests initiaux.
 - Implémenter d'abord l'interface de transfert et le backend `noop`, valeur par
   défaut : journalisation du mode sans transfert, aucun accès réseau et conservation
   du MP3 local.
-- Ajouter la file bornée, les workers et la journalisation. Les nouvelles tentatives
+- Ajouter la file bornée, le worker unique et la journalisation. Les nouvelles tentatives
   seront activées avec un backend réel.
 - Tester les cas de succès, d'échec FFmpeg et de conservation du MP3 en mode `noop`.
 - Implémenter ensuite le backend choisi (`rclone`, HTTP/API ou SFTP) et tester les

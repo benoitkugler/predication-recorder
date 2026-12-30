@@ -86,7 +86,7 @@ func TestProcessFileConvertsRemovesWAVAndUploads(t *testing.T) {
 	})
 	defer processor.Close()
 
-	if err := processor.ProcessFile(wavPath); err != nil {
+	if err := processor.processFile(wavPath); err != nil {
 		t.Fatalf("ProcessFile returned error: %v", err)
 	}
 	if _, err := os.Stat(wavPath); !os.IsNotExist(err) {
@@ -118,7 +118,7 @@ func TestProcessFileKeepsWAVWhenFFmpegFails(t *testing.T) {
 	})
 	defer processor.Close()
 
-	if err := processor.ProcessFile(wavPath); err == nil {
+	if err := processor.processFile(wavPath); err == nil {
 		t.Fatal("ProcessFile succeeded despite FFmpeg failure")
 	}
 	if _, err := os.Stat(wavPath); err != nil {

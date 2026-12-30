@@ -21,7 +21,6 @@ var defaultConfig = Config{
 	},
 	Upload: UploadConfig{Backend: "noop"},
 	Processing: ProcessingConfig{
-		Workers:     1,
 		QueueSize:   4,
 		StopTimeout: 5,
 	},
