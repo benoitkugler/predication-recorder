@@ -16,7 +16,7 @@ Le binaire Go ne gère pas les échantillons audio directement. Il orchestre les
 outils Linux natifs :
 
 1. `amidi` fournit le flux MIDI de la Qu-16 ;
-2. `arecord` capture le WAV stéréo 48 kHz / 24 bits ;
+2. `arecord` capture le WAV stéréo 16 kHz / 24 bits ;
 3. `SIGINT` finalise proprement le WAV à Mute ;
 4. FFmpeg convertit le WAV en MP3 ;
 5. le backend `noop` journalise le MP3 et le conserve localement, sans accès réseau.
@@ -68,7 +68,7 @@ Sur Linux, `go test ./...` exécute également des tests utilisant les vraies
 commandes système :
 
 - `arecord` capture réellement quelques centaines de millisecondes ; le WAV est
-  vérifié (en-tête RIFF/WAVE, PCM 24 bits, stéréo, 48 kHz, données non vides) ;
+  vérifié (en-tête RIFF/WAVE, PCM 24 bits, stéréo, données non vides) ;
 - `ffmpeg` convertit un WAV en MP3, le MP3 est décodé pour vérification, le WAV
   est supprimé après succès et conservé en cas d'échec ; le backend `noop` est
   vérifié ;
@@ -127,7 +127,7 @@ Champs principaux :
 | `-c`   | `--channels` | Définit le nombre de canaux audio.                                    | `1` (mono), `2` (stéréo).                                                                                                            |
 
 La configuration actuelle utilise `Audio.SampleFormat = "S24_3LE"` (24 bits signé,
-little endian), `Audio.SampleRate = 48000` et `Audio.Channels = 2`.
+little endian), `Audio.SampleRate = 16000` et `Audio.Channels = 2`.
 
 ### Processing
 
