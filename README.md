@@ -5,10 +5,11 @@ Raspberry Pi sous Linux. Le programme écoute les événements MIDI, capture le 
 stéréo avec ALSA, convertit les WAV en MP3 avec FFmpeg et conserve les fichiers
 localement tant que la destination distante n'est pas configurée.
 
-> **État actuel :** la base Go portable, ses tests unitaires et des tests
-> d'intégration Linux utilisant les vraies commandes `amidi`, `arecord` et
-> `ffmpeg` sont implémentés. La simulation `snd-virmidi`, la validation avec la
-> console et le service systemd restent à valider sur Linux/Raspberry Pi.
+> **État actuel :** la base Go, ses tests unitaires et d'intégration Linux avec
+> les vraies commandes `amidi`, `arecord` et `ffmpeg`, ainsi que la simulation
+> complète `scripts/simulate-linux.sh`, sont implémentés et validés. La
+> validation avec la Qu-16, le backend de transfert réel et le service systemd
+> restent à réaliser.
 
 ## Architecture
 
@@ -29,22 +30,17 @@ La structure interne est volontairement limitée à trois packages :
 
 ## Prérequis
 
-### Pour développer et tester sur macOS
+### Vérifications
 
-- Go 1.22 ou plus récent.
-- Aucun outil ALSA n'est nécessaire pour les tests unitaires : les sous-processus
-  sont remplacés par des faux dans les tests.
-
-Vérifications :
+- Go 1.22 ou plus récent pour compiler le projet.
+- Les tests unitaires remplacent les sous-processus par des faux ; les tests
+  `*_linux_test.go` exercent les vraies commandes système.
 
 ```sh
 go test ./...
 go test -race ./...
 go vet ./...
 ```
-
-Le `ffmpeg` installé sur une machine macOS n'est pas nécessaire pour ces tests.
-Les tests `*_linux_test.go` ne sont pas compilés sur macOS.
 
 ### Pour utiliser sur Raspberry Pi OS/Linux
 
@@ -195,22 +191,19 @@ Les fonctions Qu utilisent le canal `N` ; les strips DAW utilisent `N+1`. Ne pas
 confondre ces deux espaces de messages. Vérifier les messages réellement envoyés avec
 `amidi -d` avant le déploiement.
 
-Une unité systemd pourra fournir des surcharges de configuration plus tard. L'interface
-de ces surcharges sera définie avec le déploiement, sans réintroduire de fichier JSON.
+Les surcharges `QU16_*` décrites plus haut peuvent être définies par l'unité systemd
+(`Environment=`), sans réintroduire de fichier JSON.
 
 ## Compilation et exécution
 
-Sur la machine de développement :
+Sur la machine de développement Linux :
 
 ```sh
 go build -o qu16-recorder ./cmd/qu16-recorder
 ./qu16-recorder
 ```
 
-Sur macOS, l'exécution réelle attendra un message d'erreur si `amidi` ou `arecord`
-est absent ; c'est normal. Les tests unitaires ne dépendent pas de ces exécutables.
-
-Compilation croisée Linux depuis macOS :
+Compilation pour Raspberry Pi (cross-compilation Linux) :
 
 ```sh
 GOOS=linux GOARCH=arm64 go build -o qu16-recorder-arm64 ./cmd/qu16-recorder
@@ -235,8 +228,8 @@ Sur Linux, avant le premier enregistrement :
 4. ouvrir puis fermer le Mute de la tranche cible ;
 5. vérifier le WAV finalisé, le MP3 produit et sa conservation avec `noop`.
 
-La simulation sans console utilisera ALSA et le module `snd-virmidi` dans une étape
-Linux ultérieure. Elle n'est pas exécutée sur macOS.
+Pour simuler le flux MIDI sans console, utiliser `./scripts/simulate-linux.sh`
+(section « Simulation complète avec le binaire final »).
 
 ## Comportement en cas d'erreur
 
