@@ -1,8 +1,11 @@
 package app
 
 import (
+	"encoding/binary"
+	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +18,7 @@ import (
 type fakeProcess struct {
 	startErr    error
 	waitErr     error
+	onStart     func()
 	started     chan struct{}
 	waitStarted chan struct{}
 	releaseWait chan struct{}
@@ -26,6 +30,9 @@ type fakeProcess struct {
 func (p *fakeProcess) Start() error {
 	if p.started != nil {
 		p.startOnce.Do(func() { close(p.started) })
+	}
+	if p.onStart != nil {
+		p.onStart()
 	}
 	return p.startErr
 }
@@ -282,5 +289,103 @@ func TestDecoderUsesConfiguredCH(t *testing.T) {
 	}
 	if err := application.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFinalizeEnqueuesWAVWhenInterruptedArecordExitsNonZero(t *testing.T) {
+	cfg := testConfig(t)
+	signals := make(chan os.Signal, 1)
+	var wavPath string
+	process := &fakeProcess{
+		waitErr: errors.New("exit status 1"),
+		signals: signals,
+	}
+	factory := &fakeFactory{newFunc: func(name string, args ...string) pipeline.Process {
+		if name == "arecord" {
+			wavPath = args[len(args)-1]
+			process.onStart = func() {
+				content := make([]byte, 60)
+				copy(content[0:4], "RIFF")
+				binary.LittleEndian.PutUint32(content[4:8], 52)
+				copy(content[8:12], "WAVE")
+				copy(content[36:40], "data")
+				binary.LittleEndian.PutUint32(content[40:44], 16)
+				if err := os.WriteFile(wavPath, content, 0o644); err != nil {
+					t.Errorf("write fake WAV: %v", err)
+				}
+			}
+			return process
+		}
+		return &fakeProcess{}
+	}}
+	postProcessor := &fakePostProcessor{enqueued: make(chan string, 1)}
+	application, err := New(cfg, factory, postProcessor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := application.HandleEvent(midi.Event{Type: midi.EventUnmute, Channel: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.HandleEvent(midi.Event{Type: midi.EventMute, Channel: 1}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case signal := <-signals:
+		if signal != os.Interrupt {
+			t.Fatalf("signal = %v, want os.Interrupt", signal)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("arecord did not receive interrupt")
+	}
+	select {
+	case enqueued := <-postProcessor.enqueued:
+		if enqueued != wavPath {
+			t.Fatalf("enqueued %q, want %q", enqueued, wavPath)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("finalized WAV was not enqueued")
+	}
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIsFinalizedWAV(t *testing.T) {
+	t.Parallel()
+	makeWAV := func(dataSize uint32) []byte {
+		buf := make([]byte, 44+dataSize)
+		copy(buf[0:4], "RIFF")
+		binary.LittleEndian.PutUint32(buf[4:8], 36+dataSize)
+		copy(buf[8:12], "WAVE")
+		copy(buf[12:16], "fmt ")
+		binary.LittleEndian.PutUint32(buf[16:20], 16)
+		copy(buf[36:40], "data")
+		binary.LittleEndian.PutUint32(buf[40:44], dataSize)
+		return buf
+	}
+	cases := []struct {
+		name  string
+		data  []byte
+		write bool
+		want  bool
+	}{
+		{name: "finalized WAV", data: makeWAV(16), write: true, want: true},
+		{name: "empty data chunk", data: makeWAV(0), write: true, want: false},
+		{name: "truncated WAV", data: makeWAV(16)[:40], write: true, want: false},
+		{name: "not a WAV", data: []byte("garbage"), write: true, want: false},
+		{name: "missing file", write: false, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rec.wav")
+			if tc.write {
+				if err := os.WriteFile(path, tc.data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := isFinalizedWAV(path); got != tc.want {
+				t.Fatalf("isFinalizedWAV = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

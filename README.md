@@ -5,9 +5,10 @@ Raspberry Pi sous Linux. Le programme écoute les événements MIDI, capture le 
 stéréo avec ALSA, convertit les WAV en MP3 avec FFmpeg et conserve les fichiers
 localement tant que la destination distante n'est pas configurée.
 
-> **État actuel :** la base Go portable et ses tests unitaires sont implémentés.
-> La capture ALSA, la simulation `snd-virmidi`, la validation avec la console et le
-> service systemd restent à valider sur Linux/Raspberry Pi.
+> **État actuel :** la base Go portable, ses tests unitaires et des tests
+> d'intégration Linux utilisant les vraies commandes `amidi`, `arecord` et
+> `ffmpeg` sont implémentés. La simulation `snd-virmidi`, la validation avec la
+> console et le service systemd restent à valider sur Linux/Raspberry Pi.
 
 ## Architecture
 
@@ -43,7 +44,7 @@ go vet ./...
 ```
 
 Le `ffmpeg` installé sur une machine macOS n'est pas nécessaire pour ces tests.
-Les tests Linux d'intégration ne doivent pas être exécutés sur macOS.
+Les tests `*_linux_test.go` ne sont pas compilés sur macOS.
 
 ### Pour utiliser sur Raspberry Pi OS/Linux
 
@@ -61,12 +62,49 @@ arecord -l
 amidi -l
 ```
 
+### Tests d'intégration Linux
+
+Sur Linux, `go test ./...` exécute également des tests utilisant les vraies
+commandes système :
+
+- `arecord` capture réellement quelques centaines de millisecondes ; le WAV est
+  vérifié (en-tête RIFF/WAVE, PCM 24 bits, stéréo, 48 kHz, données non vides) ;
+- `ffmpeg` convertit un WAV en MP3, le MP3 est décodé pour vérification, le WAV
+  est supprimé après succès et conservé en cas d'échec ; le backend `noop` est
+  vérifié ;
+- `amidi` et le scénario complet Unmute/Mute utilisent une paire de ports MIDI
+  virtuels `snd-virmidi` ; ces tests sont ignorés (`SKIP`) si aucun port n'est
+  disponible. Le test configure automatiquement la boucle ALSA sequencer avec
+  `aconnect` entre les deux ports virtuels, puis la supprime à la fin.
+
+Pour activer les tests MIDI sans console Qu-16 :
+
+```sh
+sudo modprobe snd-virmidi
+amidi -l
+go test -v ./...
+```
+
+Selon le noyau, `amidi -l` nomme ces ports `VirMIDI` ou `Virtual Raw MIDI` ;
+les deux formes sont reconnues automatiquement.
+
+Variables d'environnement facultatives :
+
+| Variable                 | Rôle                                   | Valeur par défaut          |
+| ------------------------ | -------------------------------------- | -------------------------- |
+| `QU16_TEST_AUDIO_DEVICE` | Périphérique ALSA passé à `arecord -D` | `default`                  |
+| `QU16_TEST_MIDI_INPUT`   | Port `amidi -p ... -d` (réception)     | 1er port `VirMIDI` détecté |
+| `QU16_TEST_MIDI_OUTPUT`  | Port `amidi -p ... -S` (injection)     | 2e port `VirMIDI` détecté  |
+
+Si un outil ou un périphérique est absent, le test concerné est ignoré avec un
+message explicite. Aucun test ne modifie la configuration système et tous les
+fichiers créés sont placés dans des répertoires temporaires.
+
 ## Configuration compilée
 
 La configuration initiale est un struct `app.Config` dans
 `cmd/qu16-recorder/main.go`. Ses valeurs sont compilées dans le binaire ; aucun
-fichier de configuration JSON n'est lu au démarrage. Pour la modifier, changer ce
-struct puis recompiler le programme.
+fichier de configuration JSON n'est lu au démarrage.
 
 Champs principaux :
 
@@ -82,21 +120,21 @@ Champs principaux :
 
 ### Audio (`arecord`)
 
-| Option | Nom complet | Rôle | Valeurs courantes |
-|---|---|---|---|
-| `-f` | `--format` | Définit le format d'échantillonnage (encodage et profondeur de bits). | `cd` (16 bits, 44.1 kHz, stéréo), `dat` (16 bits, 48 kHz, stéréo), `S16_LE` (16 bits signé, Little Endian), `U8` (8 bits non signé). |
-| `-r` | `--rate` | Définit la fréquence d'échantillonnage en Hertz (Hz). | `8000` (téléphonie), `16000` (voix), `44100` (qualité CD), `48000` (vidéo/DAT). |
-| `-c` | `--channels` | Définit le nombre de canaux audio. | `1` (mono), `2` (stéréo). |
+| Option | Nom complet  | Rôle                                                                  | Valeurs courantes                                                                                                                    |
+| ------ | ------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `-f`   | `--format`   | Définit le format d'échantillonnage (encodage et profondeur de bits). | `cd` (16 bits, 44.1 kHz, stéréo), `dat` (16 bits, 48 kHz, stéréo), `S16_LE` (16 bits signé, Little Endian), `U8` (8 bits non signé). |
+| `-r`   | `--rate`     | Définit la fréquence d'échantillonnage en Hertz (Hz).                 | `8000` (téléphonie), `16000` (voix), `44100` (qualité CD), `48000` (vidéo/DAT).                                                      |
+| `-c`   | `--channels` | Définit le nombre de canaux audio.                                    | `1` (mono), `2` (stéréo).                                                                                                            |
 
 La configuration actuelle utilise `Audio.SampleFormat = "S24_3LE"` (24 bits signé,
 little endian), `Audio.SampleRate = 48000` et `Audio.Channels = 2`.
 
 ### Processing
 
-| Champ | Rôle | Valeur initiale | Validation |
-|---|---|---:|---|
-| `Processing.QueueSize` | Capacité de la file bornée contenant les chemins WAV en attente de traitement. Une file pleine bloque l’ajout jusqu’à ce qu’un worker libère de la place. | `4` | Strictement positive. |
-| `Processing.StopTimeout` | Délai maximal en secondes pour attendre `arecord` après `SIGINT` avant de le tuer. | `5` | Strictement positif. |
+| Champ                    | Rôle                                                                                                                                                      | Valeur initiale | Validation            |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------: | --------------------- |
+| `Processing.QueueSize`   | Capacité de la file bornée contenant les chemins WAV en attente de traitement. Une file pleine bloque l’ajout jusqu’à ce qu’un worker libère de la place. |             `4` | Strictement positive. |
+| `Processing.StopTimeout` | Délai maximal en secondes pour attendre `arecord` après `SIGINT` avant de le tuer.                                                                        |             `5` | Strictement positif.  |
 
 `QueueSize` est transmis au `pipeline.Processor`, qui utilise un worker unique.
 `StopTimeout` est utilisé pendant la finalisation de l’enregistrement.
@@ -112,11 +150,11 @@ selon la section « Mute control » du document
 
 Exemples générés :
 
-| Cible | Channel | CH | Unmute | Mute |
-|---|---:|---:|---|---|
-| Input 1 | 1 | `0x20` | `90 20 3F 90 20 00` | `90 20 7F 90 20 00` |
-| Input 2 | 1 | `0x21` | `90 21 3F 90 21 00` | `90 21 7F 90 21 00` |
-| Mix 1 | 1 | `0x60` | `90 60 3F 90 60 00` | `90 60 7F 90 60 00` |
+| Cible   | Channel |     CH | Unmute              | Mute                |
+| ------- | ------: | -----: | ------------------- | ------------------- |
+| Input 1 |       1 | `0x20` | `90 20 3F 90 20 00` | `90 20 7F 90 20 00` |
+| Input 2 |       1 | `0x21` | `90 21 3F 90 21 00` | `90 21 7F 90 21 00` |
+| Mix 1   |       1 | `0x60` | `90 60 3F 90 60 00` | `90 60 7F 90 60 00` |
 
 L'application utilise un décodeur Note On qui ignore NOTE OFF et la vélocité `00`,
 puis classe les vélocités `01–3F` comme Unmute et `40–7F` comme Mute. Il filtre aussi

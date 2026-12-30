@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"log"
 	"os"
@@ -177,8 +178,9 @@ func (a *App) stopRecordingLocked() {
 
 func (a *App) finalize(process pipeline.Process, wavPath string, generation uint64) {
 	defer a.wg.Done()
-	if err := process.Signal(os.Interrupt); err != nil {
-		a.logger.Printf("Erreur du signal d'interruption pour %s : %v", wavPath, err)
+	signalErr := process.Signal(os.Interrupt)
+	if signalErr != nil {
+		a.logger.Printf("Erreur du signal d'interruption pour %s : %v", wavPath, signalErr)
 	}
 
 	waitCh := make(chan error, 1)
@@ -194,14 +196,42 @@ func (a *App) finalize(process pipeline.Process, wavPath string, generation uint
 		err = <-waitCh
 	}
 	if err != nil {
-		a.logger.Printf("Erreur d'arrêt de arecord pour %s : %v", wavPath, err)
-		a.finishGeneration(generation)
-		return
+		// alsa-utils arecord can exit with a non-zero status after handling
+		// SIGINT even when the WAV header was finalized correctly. Only a
+		// readable, finalized WAV is accepted in that case.
+		if signalErr != nil || !isFinalizedWAV(wavPath) {
+			a.logger.Printf("Erreur d'arrêt de arecord pour %s : %v", wavPath, err)
+			a.finishGeneration(generation)
+			return
+		}
+		a.logger.Printf("arecord interrompu pour %s (statut %v) ; WAV finalisé", wavPath, err)
 	}
 	if err := a.processor.Enqueue(wavPath); err != nil {
 		a.logger.Printf("Erreur de mise en file de %s : %v", wavPath, err)
 	}
 	a.finishGeneration(generation)
+}
+
+// isFinalizedWAV reports whether arecord wrote a complete RIFF/WAVE header
+// with a non-empty data chunk.
+func isFinalizedWAV(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) < 44 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+		return false
+	}
+	for offset := 12; offset+8 <= len(data); {
+		id := string(data[offset : offset+4])
+		size := int(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
+		body := offset + 8
+		if body+size > len(data) {
+			return false
+		}
+		if id == "data" && size > 0 {
+			return true
+		}
+		offset = body + size + size%2
+	}
+	return false
 }
 
 func (a *App) finishGeneration(generation uint64) {
